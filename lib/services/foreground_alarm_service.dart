@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter_foreground_task/flutter_foreground_task.dart';
 
 import 'overcurrent_background_task.dart';
@@ -48,7 +49,7 @@ class ForegroundAlarmService {
   }
 
   static Future<void> start() async {
-    if (!Platform.isAndroid) return;
+    if (kIsWeb || !Platform.isAndroid) return;
     _ensureInitialized();
     await requestPermissions();
     if (await FlutterForegroundTask.isRunningService) return;
@@ -61,7 +62,7 @@ class ForegroundAlarmService {
   }
 
   static Future<void> stop() async {
-    if (!Platform.isAndroid) return;
+    if (kIsWeb || !Platform.isAndroid) return;
     if (await FlutterForegroundTask.isRunningService) {
       await FlutterForegroundTask.stopService();
     }
