@@ -1,0 +1,86 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>PowerGuard IoT Privacy Policy</title>
+<style>
+  :root { --bg:#ffffff; --fg:#1b1f24; --muted:#57606a; --accent:#16305E; --line:#d0d7de; }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg:#0d1117; --fg:#e6edf3; --muted:#9da7b3; --accent:#7cb4ff; --line:#30363d; }
+  }
+  body { margin:0; background:var(--bg); color:var(--fg);
+         font:16px/1.6 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  main { max-width:760px; margin:0 auto; padding:32px 16px 64px; }
+  h1 { color:var(--accent); margin-bottom:4px; }
+  h2 { margin-top:32px; border-bottom:1px solid var(--line); padding-bottom:4px; font-size:1.2rem; }
+  .meta { color:var(--muted); margin-top:0; }
+  table { border-collapse:collapse; width:100%; font-size:.95rem; }
+  th, td { border:1px solid var(--line); padding:8px; text-align:left; vertical-align:top; }
+  a { color:var(--accent); }
+</style>
+</head>
+<body>
+<main>
+<h1>PowerGuard IoT Privacy Policy</h1>
+<p class="meta">Effective date: November 30, 2026</p>
+
+<p>This Privacy Policy explains how the PowerGuard IoT mobile and desktop application
+("the App", "we", "us") collects, uses and protects your information. PowerGuard IoT lets you
+monitor electrical power readings from your PowerGuard device, receive overcurrent alerts,
+and switch circuits off manually or on a schedule.</p>
+
+<h2>1. Information we collect</h2>
+<table>
+  <tr><th>Data</th><th>Why we collect it</th></tr>
+  <tr><td><strong>Account information</strong>: your email address and password (stored only as a secure hash)</td>
+      <td>To create your account, sign you in and keep your device data private to you.</td></tr>
+  <tr><td><strong>Device and electrical data</strong>: device name, online status, firmware version,
+      and per-channel voltage, current, power, energy, frequency and power factor readings</td>
+      <td>To show live and historical power usage, and to detect overcurrent.</td></tr>
+  <tr><td><strong>Control and history data</strong>: switch-off commands, schedules you create,
+      and logs of on/off events with their time and reason</td>
+      <td>To carry out your commands and schedules and show your event history.</td></tr>
+</table>
+<p>We do <strong>not</strong> collect your location, contacts, photos, camera or microphone data,
+advertising IDs, or payment information. The App contains no ads and no third-party analytics or tracking.</p>
+
+<h2>2. Permissions used</h2>
+<ul>
+  <li><strong>Internet</strong>: to communicate with our cloud backend.</li>
+  <li><strong>Notifications and vibration</strong>: to alert you about overcurrent events.</li>
+  <li><strong>Foreground service</strong>: to keep monitoring readings in the background so overcurrent alerts arrive on time.</li>
+</ul>
+
+<h2>3. How your data is stored and shared</h2>
+<p>Your data is stored with <a href="https://supabase.com/privacy">Supabase</a>, our cloud database and
+authentication provider, and is sent over encrypted (HTTPS/TLS) connections. Access rules ensure that only
+signed-in users can read device data.</p>
+<p>We do <strong>not</strong> sell, rent or share your personal information with third parties, except
+where required by law.</p>
+
+<h2>4. Data retention and deletion</h2>
+<p>We keep your account and device data while your account is active. You can ask us to delete your
+account and all associated data at any time by emailing us at the address below. We will complete the
+deletion within 30 days.</p>
+
+<h2>5. Children's privacy</h2>
+<p>The App is not directed to children under 13, and we do not knowingly collect personal information
+from children. If you believe a child has given us personal information, contact us and we will delete it.</p>
+
+<h2>6. Security</h2>
+<p>We use industry-standard measures such as encrypted connections, hashed passwords and database access
+controls to protect your data. No method of transmission or storage is completely secure, but we work
+to protect your information.</p>
+
+<h2>7. Changes to this policy</h2>
+<p>We may update this Privacy Policy from time to time. Changes will be posted on this page with a new
+effective date.</p>
+
+<h2>8. Contact us</h2>
+<p>If you have questions about this Privacy Policy or want your data deleted, contact:<br>
+<strong>[DEVELOPER NAME]</strong><br>
+Email: <a href="mailto:[CONTACT EMAIL]">[CONTACT EMAIL]</a></p>
+</main>
+</body>
+</html>
