@@ -17,25 +17,6 @@ class DailyEnergy {
   }
 }
 
-/// One hour's consumption (hour 0-23 of a local day) for a channel, from the
-/// `channel_hourly_energy` RPC. [consumedKwh] is null when no reading was
-/// recorded in that hour (device offline, a future hour of today, or outside
-/// channel_history's retention window).
-class HourlyEnergy {
-  final int hour;
-  final double? consumedKwh;
-
-  const HourlyEnergy({required this.hour, required this.consumedKwh});
-
-  factory HourlyEnergy.fromMap(Map<String, dynamic> map) {
-    final consumed = map['consumed_kwh'];
-    return HourlyEnergy(
-      hour: (map['hour'] as num).toInt(),
-      consumedKwh: consumed == null ? null : (consumed as num).toDouble(),
-    );
-  }
-}
-
 /// A Monday-to-Sunday week's consumption, summed from its [DailyEnergy] days.
 class WeeklyEnergy {
   final DateTime weekStart;

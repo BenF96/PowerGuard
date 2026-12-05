@@ -2,7 +2,6 @@ import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 
-import '../models/daily_energy.dart';
 import '../theme/app_theme.dart';
 import '../theme/design_tokens.dart';
 
@@ -13,7 +12,6 @@ class ConsumptionPeriod {
     required this.shortLabel,
     required this.kwh,
     this.isCurrent = false,
-    this.day,
   });
 
   /// Full label for the detail panel and breakdown list ("Yesterday",
@@ -29,10 +27,6 @@ class ConsumptionPeriod {
   /// Today / this week / this month: still in progress, so it keeps growing
   /// and is left out of the average and the period-over-period change.
   final bool isCurrent;
-
-  /// The local calendar day, for Daily periods only: lets the card load
-  /// that day's hourly breakdown.
-  final DateTime? day;
 }
 
 enum ConsumptionView { daily, weekly, monthly }
@@ -70,7 +64,6 @@ class ConsumptionHistoryCard extends StatefulWidget {
     required this.monthly,
     this.dailyLoading = false,
     this.dailyFailed = false,
-    this.loadHourly,
   });
 
   final List<ConsumptionPeriod> daily;
@@ -81,10 +74,6 @@ class ConsumptionHistoryCard extends StatefulWidget {
   final bool dailyLoading;
   final bool dailyFailed;
 
-  /// Loads one day's per-hour consumption (hours 0-23) for the Daily view's
-  /// hourly breakdown. Without it the breakdown isn't shown.
-  final Future<List<HourlyEnergy>> Function(DateTime day)? loadHourly;
-
   @override
   State<ConsumptionHistoryCard> createState() => _ConsumptionHistoryCardState();
 }
@@ -94,10 +83,6 @@ class _ConsumptionHistoryCardState extends State<ConsumptionHistoryCard> {
 
   /// Index into the newest-first period list; null = the newest one.
   int? _selected;
-
-  /// Hourly breakdowns already loaded for past (complete) days, which can't
-  /// change, so re-selecting one doesn't refetch it. Today is never cached.
-  final Map<DateTime, List<HourlyEnergy>> _hourlyCache = {};
 
   List<ConsumptionPeriod> get _periods => switch (_view) {
         ConsumptionView.daily => widget.daily,
@@ -146,23 +131,9 @@ class _ConsumptionHistoryCardState extends State<ConsumptionHistoryCard> {
             stats: stats,
             view: _view,
           ),
-          if (_view == ConsumptionView.daily &&
-              widget.loadHourly != null &&
-              periods[selected].day != null &&
-              periods[selected].kwh != null) ...[
-            const SizedBox(height: DesignTokens.spacingMedium),
-            _HourlyBreakdown(
-              key: ValueKey(periods[selected].day),
-              day: periods[selected].day!,
-              isToday: periods[selected].isCurrent,
-              dayKwh: periods[selected].kwh,
-              load: widget.loadHourly!,
-              cache: _hourlyCache,
-            ),
-          ],
           const SizedBox(height: DesignTokens.spacingMedium),
           Text(
-            _view == ConsumptionView.daily ? 'Daily breakdown' : 'Breakdown',
+            'Breakdown',
             style: theme.textTheme.labelLarge?.copyWith(
               color: theme.colorScheme.onSurfaceVariant,
             ),
@@ -229,7 +200,7 @@ class _ConsumptionHistoryCardState extends State<ConsumptionHistoryCard> {
   static String _footnote(ConsumptionView view) => switch (view) {
         ConsumptionView.daily =>
           'Days follow this phone\'s time zone. Today is in progress and '
-              'updates every minute. Tap a day to see its hourly breakdown.',
+              'updates every minute.',
         ConsumptionView.weekly =>
           'Weeks run Monday to Sunday, summed from daily totals. This week is '
               'in progress.',
@@ -450,7 +421,6 @@ class _BarChart extends StatelessWidget {
     required this.average,
     required this.selected,
     required this.onSelect,
-    this.labelEvery = 1,
   });
 
   /// Newest first; drawn oldest-to-newest left to right.
@@ -458,10 +428,6 @@ class _BarChart extends StatelessWidget {
   final double? average;
   final int selected;
   final ValueChanged<int> onSelect;
-
-  /// Label only every n-th bar (oldest first), for charts with many bars
-  /// such as the 24 hours of a day. The selected bar is always labelled.
-  final int labelEvery;
 
   static const _axisWidth = 44.0;
   static const _chartHeight = 170.0;
@@ -549,7 +515,7 @@ class _BarChart extends StatelessWidget {
                 child: FittedBox(
                   fit: BoxFit.scaleDown,
                   child: Text(
-                    i % labelEvery == 0 || i == selectedOrdered ? ordered[i].shortLabel : '',
+                    ordered[i].shortLabel,
                     style: labelStyle?.copyWith(
                       fontWeight: i == selectedOrdered ? FontWeight.w700 : null,
                       color: i == selectedOrdered ? scheme.primary : null,
@@ -967,281 +933,6 @@ class _Badge extends StatelessWidget {
             ),
       ),
     );
-  }
-}
-
-// ---------------------------------------------------------------------------
-// Hourly breakdown of one day
-// ---------------------------------------------------------------------------
-
-String _hourName(int hour) {
-  final h12 = hour % 12 == 0 ? 12 : hour % 12;
-  return '$h12 ${hour < 12 ? 'AM' : 'PM'}';
-}
-
-String _hourShort(int hour) {
-  final h12 = hour % 12 == 0 ? 12 : hour % 12;
-  return '$h12${hour < 12 ? 'a' : 'p'}';
-}
-
-/// Per-hour consumption of the selected day: a 24-bar chart with an average
-/// line, a summary of the selected hour and a list of the hours with data.
-/// Today's breakdown reloads whenever the day's total changes (the page
-/// refreshes it every minute); past days come from [cache] once loaded.
-class _HourlyBreakdown extends StatefulWidget {
-  const _HourlyBreakdown({
-    super.key,
-    required this.day,
-    required this.isToday,
-    required this.dayKwh,
-    required this.load,
-    required this.cache,
-  });
-
-  final DateTime day;
-  final bool isToday;
-  final double? dayKwh;
-  final Future<List<HourlyEnergy>> Function(DateTime day) load;
-  final Map<DateTime, List<HourlyEnergy>> cache;
-
-  @override
-  State<_HourlyBreakdown> createState() => _HourlyBreakdownState();
-}
-
-class _HourlyBreakdownState extends State<_HourlyBreakdown> {
-  static const _collapsedRows = 6;
-
-  List<HourlyEnergy>? _hours;
-  bool _failed = false;
-  int? _selectedHour;
-  bool _showAll = false;
-  int _loadSeq = 0;
-
-  @override
-  void initState() {
-    super.initState();
-    final cached = widget.isToday ? null : widget.cache[widget.day];
-    if (cached != null) {
-      _hours = cached;
-    } else {
-      _load();
-    }
-  }
-
-  @override
-  void didUpdateWidget(covariant _HourlyBreakdown oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    // Today keeps growing: refresh quietly (keeping the current bars) when
-    // the page's minute-by-minute refresh changes the day total.
-    if (widget.isToday && widget.dayKwh != oldWidget.dayKwh) _load();
-  }
-
-  Future<void> _load() async {
-    final seq = ++_loadSeq;
-    try {
-      final hours = await widget.load(widget.day);
-      if (!mounted || seq != _loadSeq) return;
-      if (!widget.isToday) widget.cache[widget.day] = hours;
-      setState(() {
-        _hours = hours;
-        _failed = false;
-      });
-    } catch (_) {
-      if (!mounted || seq != _loadSeq) return;
-      setState(() => _failed = true);
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final scheme = theme.colorScheme;
-    final hours = _hours;
-
-    final header = Text(
-      'Hourly breakdown',
-      style: theme.textTheme.labelLarge?.copyWith(color: scheme.onSurfaceVariant),
-    );
-
-    Widget body;
-    if (hours == null && _failed) {
-      body = Row(
-        children: [
-          Icon(Icons.cloud_off, size: 18, color: scheme.onSurfaceVariant),
-          const SizedBox(width: DesignTokens.spacingSmall),
-          Expanded(
-            child: Text(
-              'Could not load the hourly breakdown.',
-              style: theme.textTheme.bodySmall?.copyWith(color: scheme.onSurfaceVariant),
-            ),
-          ),
-          TextButton(
-            onPressed: () {
-              setState(() => _failed = false);
-              _load();
-            },
-            child: const Text('Retry'),
-          ),
-        ],
-      );
-    } else if (hours == null) {
-      body = const Padding(
-        padding: EdgeInsets.symmetric(vertical: DesignTokens.spacingLarge),
-        child: Center(
-          child: SizedBox(width: 24, height: 24, child: CircularProgressIndicator(strokeWidth: 2.5)),
-        ),
-      );
-    } else if (!hours.any((h) => h.consumedKwh != null)) {
-      body = Text(
-        'No hourly readings were recorded on this day.',
-        style: theme.textTheme.bodySmall?.copyWith(color: scheme.onSurfaceVariant),
-      );
-    } else {
-      body = _buildBreakdown(context, hours);
-    }
-
-    return Container(
-      padding: const EdgeInsets.all(DesignTokens.spacingMedium),
-      decoration: BoxDecoration(
-        borderRadius: BorderRadius.circular(DesignTokens.radiusMedium),
-        border: Border.all(color: scheme.outlineVariant.withValues(alpha: 0.7)),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          header,
-          const SizedBox(height: DesignTokens.spacingSmall),
-          AnimatedSwitcher(duration: DesignTokens.animFast, child: body),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildBreakdown(BuildContext context, List<HourlyEnergy> hours) {
-    final theme = Theme.of(context);
-    final scheme = theme.colorScheme;
-    final currentHour = widget.isToday ? DateTime.now().hour : -1;
-
-    final byHour = {for (final h in hours) h.hour: h.consumedKwh};
-    // Chronological (0..23) for the list; the chart wants newest first.
-    final chronological = [
-      for (var h = 0; h < 24; h++)
-        ConsumptionPeriod(
-          label: '${_hourName(h)} – ${_hourName((h + 1) % 24)}',
-          shortLabel: _hourShort(h),
-          kwh: byHour[h],
-          isCurrent: h == currentHour,
-        ),
-    ];
-    final newestFirst = chronological.reversed.toList();
-    final stats = _Stats.of(newestFirst);
-
-    // Default selection: the hour in progress today, else the busiest hour.
-    final peakHour = chronological.indexOf(stats.peak!);
-    final selectedHour = _selectedHour ?? (currentHour >= 0 ? currentHour : peakHour);
-    final selected = chronological[selectedHour];
-
-    ConsumptionPeriod? previousWithData(int hour) {
-      for (var h = hour - 1; h >= 0; h--) {
-        if (chronological[h].kwh != null) return chronological[h];
-      }
-      return null;
-    }
-
-    final rows = [
-      for (var h = 0; h < 24; h++)
-        if (chronological[h].kwh != null) h,
-    ];
-    final visibleRows = _showAll || rows.length <= _collapsedRows + 1
-        ? rows
-        : _rowsAround(rows, selectedHour);
-
-    final selectedKwh = selected.kwh;
-    final summary = selectedKwh == null
-        ? (selectedHour > currentHour && currentHour >= 0
-            ? 'This hour hasn\'t happened yet.'
-            : 'No readings were recorded in this hour.')
-        : [
-            '${_kwh(selectedKwh)} kWh',
-            if (stats.total > 0) '${(selectedKwh / stats.total * 100).toStringAsFixed(1)}% of the day',
-            // kWh over one hour is the average power in kW.
-            if (!selected.isCurrent) 'avg ${(selectedKwh * 1000).toStringAsFixed(0)} W',
-            if (selected.isCurrent) 'in progress',
-          ].join(' · ');
-
-    return Column(
-      key: const ValueKey('hourly'),
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        Text(
-          'Peak ${_hourName(peakHour)} (${_kwh(stats.peak!.kwh!)} kWh) · '
-          'avg ${stats.average == null ? '—' : _kwh(stats.average!)} kWh/hour',
-          style: theme.textTheme.bodySmall?.copyWith(color: scheme.onSurfaceVariant),
-        ),
-        const SizedBox(height: DesignTokens.spacingSmall),
-        _BarChart(
-          periods: newestFirst,
-          average: stats.average,
-          selected: 23 - selectedHour,
-          onSelect: (i) => setState(() => _selectedHour = 23 - i),
-          labelEvery: 3,
-        ),
-        const SizedBox(height: DesignTokens.spacingSmall),
-        Container(
-          padding: const EdgeInsets.symmetric(
-            horizontal: DesignTokens.spacingSmall + 4,
-            vertical: DesignTokens.spacingSmall,
-          ),
-          decoration: BoxDecoration(
-            color: scheme.surfaceContainerHighest.withValues(alpha: 0.5),
-            borderRadius: BorderRadius.circular(DesignTokens.radiusSmall),
-          ),
-          child: Row(
-            children: [
-              Icon(Icons.schedule, size: 16, color: scheme.primary),
-              const SizedBox(width: DesignTokens.spacingSmall),
-              Text(selected.label, style: theme.textTheme.titleSmall),
-              const SizedBox(width: DesignTokens.spacingSmall),
-              Expanded(
-                child: Text(
-                  summary,
-                  textAlign: TextAlign.right,
-                  style: theme.textTheme.bodySmall?.copyWith(color: scheme.onSurfaceVariant),
-                ),
-              ),
-            ],
-          ),
-        ),
-        const SizedBox(height: DesignTokens.spacingSmall),
-        for (final h in visibleRows)
-          _BreakdownRow(
-            period: chronological[h],
-            previous: previousWithData(h),
-            total: stats.total,
-            selected: h == selectedHour,
-            onTap: () => setState(() => _selectedHour = h),
-          ),
-        if (visibleRows.length < rows.length || _showAll && rows.length > _collapsedRows + 1)
-          Align(
-            alignment: Alignment.centerLeft,
-            child: TextButton.icon(
-              onPressed: () => setState(() => _showAll = !_showAll),
-              icon: Icon(_showAll ? Icons.expand_less : Icons.expand_more),
-              label: Text(_showAll ? 'Show fewer hours' : 'Show all ${rows.length} hours'),
-            ),
-          ),
-      ],
-    );
-  }
-
-  /// A window of [_collapsedRows] hours with data, around [selectedHour] so
-  /// the selected bar's row is always visible.
-  static List<int> _rowsAround(List<int> rows, int selectedHour) {
-    var at = rows.indexOf(selectedHour);
-    if (at < 0) at = rows.indexWhere((h) => h > selectedHour);
-    if (at < 0) at = rows.length - 1;
-    final start = (at - _collapsedRows ~/ 2).clamp(0, rows.length - _collapsedRows);
-    return rows.sublist(start, start + _collapsedRows);
   }
 }
 

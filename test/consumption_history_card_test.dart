@@ -1,6 +1,5 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:powerguard_iot/models/daily_energy.dart';
 import 'package:powerguard_iot/widgets/consumption_history_card.dart';
 
 const _daily = [
@@ -46,7 +45,7 @@ void main() {
       await _pump(tester, width);
       expect(tester.takeException(), isNull);
       expect(find.text('Total'), findsOneWidget);
-      expect(find.text('Daily breakdown'), findsOneWidget);
+      expect(find.text('Breakdown'), findsOneWidget);
 
       for (final view in ['Weekly', 'Monthly']) {
         await tester.tap(find.text(view));
@@ -87,104 +86,5 @@ void main() {
     ));
     await tester.pumpAndSettle();
     expect(find.text('No readings recorded in this period yet.'), findsOneWidget);
-  });
-
-  group('hourly breakdown', () {
-    final yesterday = DateTime(2026, 11, 28);
-    final days = [
-      ConsumptionPeriod(label: 'Yesterday', shortLabel: 'Sat', kwh: 1.2, day: yesterday),
-      ConsumptionPeriod(label: 'Fri, Nov 27', shortLabel: 'Fri', kwh: 0.9, day: DateTime(2026, 11, 27)),
-    ];
-    // Readings 8 AM - 5 PM, busiest at 2 PM.
-    final hours = [
-      for (var h = 0; h < 24; h++)
-        HourlyEnergy(
-          hour: h,
-          consumedKwh: h >= 8 && h <= 17 ? (h == 14 ? 0.3 : 0.1) : null,
-        ),
-    ];
-
-    Future<List<DateTime>> pumpHourly(
-      WidgetTester tester,
-      Future<List<HourlyEnergy>> Function(DateTime) load, {
-      double width = 412,
-    }) async {
-      final requested = <DateTime>[];
-      tester.view.physicalSize = Size(width, 4000);
-      tester.view.devicePixelRatio = 1;
-      addTearDown(tester.view.reset);
-      await tester.pumpWidget(MaterialApp(
-        home: Scaffold(
-          body: SingleChildScrollView(
-            child: ConsumptionHistoryCard(
-              daily: days,
-              weekly: _weekly,
-              monthly: _monthly,
-              loadHourly: (day) {
-                requested.add(day);
-                return load(day);
-              },
-            ),
-          ),
-        ),
-      ));
-      await tester.pumpAndSettle();
-      return requested;
-    }
-
-    testWidgets('shows the selected day by hour, peak hour selected', (tester) async {
-      final requested = await pumpHourly(tester, (_) async => hours);
-      expect(tester.takeException(), isNull);
-      expect(requested, [yesterday]);
-      expect(find.text('Hourly breakdown'), findsOneWidget);
-      expect(find.textContaining('Peak 2 PM (0.300 kWh)'), findsOneWidget);
-      // Selected-hour summary: 0.3 of 1.2 kWh = 25%, 300 W average.
-      expect(find.text('0.300 kWh · 25.0% of the day · avg 300 W'), findsOneWidget);
-      // 10 hours with data, collapsed to 6 rows.
-      expect(find.text('Show all 10 hours'), findsOneWidget);
-    });
-
-    testWidgets('expands to every hour and selects a tapped row', (tester) async {
-      await pumpHourly(tester, (_) async => hours);
-      await tester.tap(find.text('Show all 10 hours'));
-      await tester.pumpAndSettle();
-      expect(find.text('8 AM – 9 AM'), findsOneWidget);
-      expect(find.text('5 PM – 6 PM'), findsOneWidget);
-
-      await tester.tap(find.text('8 AM – 9 AM'));
-      await tester.pumpAndSettle();
-      expect(find.text('8 AM – 9 AM'), findsNWidgets(2)); // summary + row
-      expect(tester.takeException(), isNull);
-    });
-
-    testWidgets('fits a narrow phone', (tester) async {
-      await pumpHourly(tester, (_) async => hours, width: 320);
-      expect(tester.takeException(), isNull);
-      await tester.tap(find.text('Show all 10 hours'));
-      await tester.pumpAndSettle();
-      expect(tester.takeException(), isNull);
-    });
-
-    testWidgets('a past day is loaded once and then cached', (tester) async {
-      final requested = await pumpHourly(tester, (_) async => hours);
-      await tester.tap(find.text('Fri, Nov 27').last);
-      await tester.pumpAndSettle();
-      await tester.tap(find.text('Yesterday').last);
-      await tester.pumpAndSettle();
-      expect(requested, [yesterday, DateTime(2026, 11, 27)]);
-    });
-
-    testWidgets('a failed load offers a retry', (tester) async {
-      var fail = true;
-      await pumpHourly(tester, (_) async {
-        if (fail) throw Exception('offline');
-        return hours;
-      });
-      expect(find.text('Could not load the hourly breakdown.'), findsOneWidget);
-      fail = false;
-      await tester.tap(find.text('Retry'));
-      await tester.pumpAndSettle();
-      expect(find.textContaining('Peak 2 PM'), findsOneWidget);
-    });
   });
 }
