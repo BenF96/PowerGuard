@@ -393,7 +393,6 @@ class _ChannelDetailsPageState extends State<ChannelDetailsPage> {
         shortLabel: diff == 0 ? 'Today' : weekdayFormat.format(day),
         kwh: d.consumedKwh,
         isCurrent: diff == 0,
-        day: day,
       );
     }).toList();
 
@@ -432,8 +431,6 @@ class _ChannelDetailsPageState extends State<ChannelDetailsPage> {
       monthly: monthly,
       dailyLoading: !_dailyEnergyLoaded,
       dailyFailed: _dailyEnergyFailed,
-      loadHourly: (day) =>
-          context.read<SupabaseService>().hourlyEnergy(widget.channelNumber, day),
     );
   }
 
