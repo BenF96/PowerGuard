@@ -40,6 +40,10 @@ class ChannelDetailsPage extends StatefulWidget {
 class _ChannelDetailsPageState extends State<ChannelDetailsPage> {
   /// Weekly view shows this many weeks (current one included).
   static const _weeksShown = 8;
+  static const _recentShown = 5;
+
+  /// Which events Recent History lists: all, only ON or only OFF.
+  _RecentFilter _recentFilter = _RecentFilter.all;
   static const _daysShown = 7;
 
   List<DailyEnergy> _dailyEnergy = [];
@@ -485,28 +489,67 @@ class _ChannelDetailsPageState extends State<ChannelDetailsPage> {
     );
   }
 
+  /// This channel's latest on/off events, newest first: ON (breaker came
+  /// back on) as well as every kind of OFF (Manual, Scheduled, Overcurrent,
+  /// Turned Off), with an All / ON / OFF filter like the History page.
   Widget _buildRecentHistory(BuildContext context, List<OffLog> logs) {
+    final theme = Theme.of(context);
+    final filtered = logs.where((log) => switch (_recentFilter) {
+          _RecentFilter.all => true,
+          _RecentFilter.on => log.isOnEvent,
+          _RecentFilter.off => !log.isOnEvent,
+        });
+    final timeFormat = DateFormat('MMM d · h:mm a');
+    final emptyText = switch (_recentFilter) {
+      _RecentFilter.all => 'No on/off events recorded for this channel.',
+      _RecentFilter.on => 'No ON events recorded for this channel.',
+      _RecentFilter.off => 'No OFF events recorded for this channel.',
+    };
+
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Text(
-          'Recent History',
-          style: Theme.of(context).textTheme.titleMedium,
+        Row(
+          children: [
+            Expanded(
+              child: Text('Recent History', style: theme.textTheme.titleMedium),
+            ),
+            SegmentedButton<_RecentFilter>(
+              showSelectedIcon: false,
+              style: const ButtonStyle(visualDensity: VisualDensity.compact),
+              segments: const [
+                ButtonSegment(value: _RecentFilter.all, label: Text('All')),
+                ButtonSegment(value: _RecentFilter.on, label: Text('ON')),
+                ButtonSegment(value: _RecentFilter.off, label: Text('OFF')),
+              ],
+              selected: {_recentFilter},
+              onSelectionChanged: (s) => setState(() => _recentFilter = s.first),
+            ),
+          ],
         ),
         const SizedBox(height: 8),
-        if (logs.isEmpty)
-          const Padding(
-            padding: EdgeInsets.all(16.0),
-            child: Text('No on/off events recorded for this channel.'),
+        if (filtered.isEmpty)
+          Padding(
+            padding: const EdgeInsets.all(16.0),
+            child: Text(emptyText),
           )
         else
-          ...logs.take(3).map((log) => Card(
+          ...filtered.take(_recentShown).map((log) => Card(
             margin: const EdgeInsets.symmetric(vertical: 4),
             child: ListTile(
               leading: Icon(reasonIcon(log.reason), color: reasonColor(context, log.reason)),
-              title: Text(reasonLabel(log.reason)),
-              subtitle: Text('${log.timestamp.day}/${log.timestamp.month} - ${log.voltage}V'),
-              trailing: Text('${log.current}A'),
+              title: Text(
+                reasonLabel(log.reason),
+                style: TextStyle(
+                  color: reasonColor(context, log.reason),
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+              subtitle: Text(
+                '${timeFormat.format(log.timestamp.toLocal())} · '
+                '${log.voltage.toStringAsFixed(1)} V',
+              ),
+              trailing: Text('${log.current.toStringAsFixed(2)} A'),
             ),
           )),
       ],
@@ -540,3 +583,5 @@ class _ChannelDetailsPageState extends State<ChannelDetailsPage> {
     }
   }
 }
+
+enum _RecentFilter { all, on, off }
