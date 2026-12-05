@@ -175,7 +175,7 @@ class ChannelCard extends StatelessWidget {
                     children: [
                       Expanded(
                         child: ElevatedButton(
-                          onPressed: isOff
+                          onPressed: !reading.canTurnOff
                               ? null
                               : () async {
                                   final confirmed = await showOffConfirmationDialog(
@@ -186,7 +186,9 @@ class ChannelCard extends StatelessWidget {
                                     await onOff();
                                   }
                                 },
-                          child: const Text('TURN OFF'),
+                          child: Text(
+                            !isOff && !reading.hasLiveData ? 'NO DATA' : 'TURN OFF',
+                          ),
                         ),
                       ),
                       const SizedBox(width: DesignTokens.spacingSmall),

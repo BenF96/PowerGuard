@@ -11,7 +11,7 @@ class AppAlert {
   const AppAlert(this.message, this.level);
 }
 
-/// Listens for off_logs inserts and devices.status flips via Supabase
+/// Listens for off_logs (on/off history) inserts and devices.status flips via Supabase
 /// Realtime and emits in-app alerts (shown as SnackBars/banners). This is
 /// intentionally not a push-notification service: alerts only fire while
 /// the app is open and subscribed.
@@ -37,6 +37,18 @@ class RealtimeAlertService {
             final row = payload.newRecord;
             final channel = row['channel'];
             final reason = row['reason'] as String? ?? 'Off';
+            if (reason == 'Turned On') {
+              _controller.add(
+                AppAlert('Computer $channel turned on', AppAlertLevel.info),
+              );
+              return;
+            }
+            if (reason == 'Turned Off') {
+              _controller.add(
+                AppAlert('Computer $channel turned off', AppAlertLevel.warning),
+              );
+              return;
+            }
             _controller.add(
               AppAlert(
                 'Computer $channel turned off: $reason',
