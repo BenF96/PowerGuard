@@ -52,3 +52,12 @@ esp32_firmware/include/config.h
 esp32_firmware/.pio/
 esp32_firmware/tools/set_pzem_address/.pio/
 esp32_firmware/tools/test_pzem_read/.pio/
+
+# Local documents (reports, screenshots, source dumps) -- kept out of the repo
+/*.docx
+
+# Supabase CLI local cache
+supabase/.temp/
+
+# Editor settings with machine-specific paths
+.vscode/
