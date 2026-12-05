@@ -87,4 +87,31 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('No readings recorded in this period yet.'), findsOneWidget);
   });
+
+  testWidgets('change is the standard percentage of the earlier value', (tester) async {
+    tester.view.physicalSize = const Size(412, 2400);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    await tester.pumpWidget(const MaterialApp(
+      home: Scaffold(
+        body: SingleChildScrollView(
+          child: ConsumptionHistoryCard(
+            daily: [
+              ConsumptionPeriod(label: 'Today', shortLabel: 'Today', kwh: 0.1, isCurrent: true),
+              // 0.5 -> 1.5 kWh: +1.0 of 0.5 = +200% (three times as much).
+              ConsumptionPeriod(label: 'Yesterday', shortLabel: 'Sat', kwh: 1.5),
+              ConsumptionPeriod(label: 'Fri, Nov 27', shortLabel: 'Fri', kwh: 0.5),
+              // 1.0 -> 0.5 kWh: -0.5 of 1.0 = -50%.
+              ConsumptionPeriod(label: 'Thu, Nov 26', shortLabel: 'Thu', kwh: 1.0),
+            ],
+            weekly: _weekly,
+            monthly: _monthly,
+          ),
+        ),
+      ),
+    ));
+    await tester.pumpAndSettle();
+    expect(find.text('+200%'), findsWidgets);
+    expect(find.text('−50%'), findsWidgets);
+  });
 }

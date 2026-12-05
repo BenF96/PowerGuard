@@ -262,7 +262,7 @@ class _Stats {
     if (complete.length >= 2) {
       to = complete[0];
       from = complete[1];
-      if (from.kwh! > 0) changePct = (to.kwh! - from.kwh!) / from.kwh! * 100;
+      if (from.kwh! > 0) changePct = _changePct(to.kwh!, from.kwh!);
     }
     return _Stats(
       total: total,
@@ -280,6 +280,13 @@ String _kwh(double value) {
   if (value >= 10) return value.toStringAsFixed(2);
   return value.toStringAsFixed(3);
 }
+
+/// Standard percentage change from [before] to [now], relative to the
+/// earlier value: (now - before) / before x 100. A drop bottoms out at -100%
+/// (usage fell to zero); a rise has no upper limit (0.5 -> 1.5 kWh = +200%,
+/// three times as much). Undefined when [before] is 0, so callers only
+/// compare against a value above zero.
+double _changePct(double now, double before) => (now - before) / before * 100;
 
 String _pct(double value) =>
     '${value >= 0 ? '+' : '−'}${value.abs().toStringAsFixed(value.abs() >= 10 ? 0 : 1)}%';
@@ -783,7 +790,7 @@ class _DetailPanel extends StatelessWidget {
       }
       final avg = stats.average;
       if (avg != null && avg > 0) {
-        final pct = (kwh - avg) / avg * 100;
+        final pct = _changePct(kwh, avg);
         facts.add((
           label: 'vs average',
           value: _pct(pct),
@@ -792,7 +799,7 @@ class _DetailPanel extends StatelessWidget {
       }
       final prev = previous;
       if (prev != null && prev.kwh! > 0) {
-        final pct = (kwh - prev.kwh!) / prev.kwh! * 100;
+        final pct = _changePct(kwh, prev.kwh!);
         facts.add((
           label: 'vs ${prev.label}',
           value: _pct(pct),
@@ -965,7 +972,7 @@ class _BreakdownRow extends StatelessWidget {
     double? change;
     final prev = previous;
     if (kwh != null && !period.isCurrent && prev != null && prev.kwh! > 0) {
-      change = (kwh - prev.kwh!) / prev.kwh! * 100;
+      change = _changePct(kwh, prev.kwh!);
     }
 
     return InkWell(
