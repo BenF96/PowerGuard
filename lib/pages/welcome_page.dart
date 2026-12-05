@@ -19,7 +19,11 @@ class WelcomePage extends StatelessWidget {
           SafeArea(
             child: Padding(
               padding: const EdgeInsets.all(32.0),
-              child: Column(
+              // Phone-width column, centered on wide desktop windows.
+              child: Center(
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 480),
+                  child: Column(
                 mainAxisAlignment: MainAxisAlignment.center,
                 children: [
                   const Spacer(),
@@ -87,6 +91,8 @@ class WelcomePage extends StatelessWidget {
                     ),
                   ),
                 ],
+              ),
+                ),
               ),
             ),
           ),
