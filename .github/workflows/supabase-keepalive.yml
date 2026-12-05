@@ -30,16 +30,40 @@ jobs:
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
         run: |
-          if [ -z "$SUPABASE_URL" ] || [ -z "$SUPABASE_ANON_KEY" ]; then
+          # Forgive common paste mistakes in the secrets: a NAME= prefix,
+          # surrounding quotes, spaces or line breaks, a trailing slash or
+          # /rest/v1 on the URL.
+          clean() {
+            printf '%s' "$1" | tr -d '\r\n' | sed -E 's/^[A-Z_]+=//; s/^[[:space:]"'\'']+//; s/[[:space:]"'\'']+$//'
+          }
+          url=$(clean "$SUPABASE_URL" | sed -E 's#/+$##; s#/rest/v1$##')
+          key=$(clean "$SUPABASE_ANON_KEY")
+          if [ -z "$url" ] || [ -z "$key" ]; then
             echo "::error::Set the SUPABASE_URL and SUPABASE_ANON_KEY repository secrets."
             exit 1
           fi
-          status=$(curl -s -o /dev/null -w '%{http_code}' --retry 3 --retry-delay 10 \
-            "$SUPABASE_URL/rest/v1/devices?select=id&limit=1" \
-            -H "apikey: $SUPABASE_ANON_KEY" \
-            -H "Authorization: Bearer $SUPABASE_ANON_KEY")
+          case "$url" in
+            https://*.supabase.co) ;;
+            *) echo "::warning::SUPABASE_URL doesn't look like https://<project-ref>.supabase.co" ;;
+          esac
+          # Key shape only (no secret is printed): legacy anon keys are JWTs
+          # starting eyJ (~200+ chars); new ones start sb_publishable_.
+          echo "Key type: $(case "$key" in eyJ*) echo 'legacy JWT';; sb_publishable_*) echo publishable;; sb_secret_*) echo 'SECRET (use the anon/publishable key instead)';; *) echo unrecognised;; esac), length ${#key}"
+
+          # New sb_publishable_ keys aren't JWTs, so they go in apikey only.
+          auth=()
+          case "$key" in eyJ*) auth=(-H "Authorization: Bearer $key") ;; esac
+
+          status=$(curl -s -o response.json -w '%{http_code}' --retry 3 --retry-delay 10 \
+            "$url/rest/v1/devices?select=id&limit=1" \
+            -H "apikey: $key" "${auth[@]}")
           echo "Supabase responded with HTTP $status"
           if [ "$status" -ge 400 ] || [ "$status" -eq 0 ]; then
-            echo "::error::Keep-alive ping failed (HTTP $status). The project may already be paused -- restore it from the Supabase dashboard."
+            # Supabase's own error message; contains no secrets.
+            echo "Response: $(head -c 300 response.json 2>/dev/null)"
+            case "$status" in
+              401|403) echo "::error::Supabase rejected the key (HTTP $status). Re-copy the anon key from Project Settings -> API Keys into the SUPABASE_ANON_KEY secret, and check SUPABASE_URL is the same project." ;;
+              *) echo "::error::Keep-alive ping failed (HTTP $status). The project may be paused -- restore it from the Supabase dashboard." ;;
+            esac
             exit 1
           fi
