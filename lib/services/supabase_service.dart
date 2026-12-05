@@ -141,6 +141,31 @@ class SupabaseService {
     }
   }
 
+  /// Per-hour consumption (hours 0-23, oldest first) of one local [day],
+  /// computed server-side by the `channel_hourly_energy` RPC. Hours add up
+  /// to that day's [dailyEnergy] total. Limited to channel_history's
+  /// 3-month retention window.
+  Future<List<HourlyEnergy>> hourlyEnergy(int channelNumber, DateTime day) async {
+    final date = DateTime(day.year, day.month, day.day);
+    final y = date.year.toString().padLeft(4, '0');
+    final m = date.month.toString().padLeft(2, '0');
+    final d = date.day.toString().padLeft(2, '0');
+    try {
+      final rows = await _client.rpc('channel_hourly_energy', params: {
+        'p_channel_number': channelNumber,
+        'p_day': '$y-$m-$d',
+        // That day's own offset, in case it differs from today's (DST).
+        'p_utc_offset_minutes': date.timeZoneOffset.inMinutes,
+      }) as List<dynamic>;
+      return rows
+          .map((r) => HourlyEnergy.fromMap(r as Map<String, dynamic>))
+          .toList();
+    } catch (e, stack) {
+      developer.log('hourlyEnergy failed: ${ErrorMapper.map(e)}', error: e, stackTrace: stack);
+      rethrow;
+    }
+  }
+
   /// Past months' consumption, archived by the `archive-monthly-energy` cron
   /// job (see supabase/migrations) once each month completes -- unlike
   /// [channelHistoryStream], this survives channel_history's 3-month
