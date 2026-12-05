@@ -27,12 +27,12 @@ dev_dependencies:
 flutter_launcher_icons:
   android: true
   ios: false
-  image_path: "assets/app_icon_source.png"
-  adaptive_icon_background: "#0A2540" # Darker blue to match the provided image
-  adaptive_icon_foreground: "assets/app_icon_source.png"
+  image_path: "assets/app_icon.png"
+  adaptive_icon_background: "#16305E"
+  adaptive_icon_foreground: "assets/app_icon_foreground.png"
   windows:
     generate: true
-    image_path: "assets/app_icon_source.png"
+    image_path: "assets/app_icon.png"
     icon_size: 256
 
 flutter:

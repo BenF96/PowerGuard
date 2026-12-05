@@ -37,6 +37,14 @@ spec.
   `kLcdIntroMs`, then one row per channel (`COM1 230V 0.5A ON`), refreshed
   every second; an OFF channel shows `COM1 000V 0.0A OFF`. If the text is invisible
   with the backlight on, turn the contrast pot on the backpack.
+- **DS3231 RTC module** (optional, recommended): on the same I2C bus as the
+  LCD — SDA=GPIO21, SCL=GPIO22, VCC=3.3V, GND=GND (fixed address 0x68; the
+  AT24C32 EEPROM many modules carry at 0x57 is unused). Its coin cell keeps
+  the time across power loss, so the clock and schedules are valid at boot
+  without WiFi. Every NTP sync is written back to it. Without it the device
+  waits for NTP as before. Note: the common ZS-042 board trickle-charges its
+  cell, which can damage a non-rechargeable CR2032 — use an LIR2032, or
+  remove the charging diode/resistor.
 
 ## Toolchain
 
@@ -161,13 +169,18 @@ Supabase project. It's only up while unconfigured or after an explicit
   the breaker is open. If your PZEM is wired upstream instead, this
   heuristic won't work and `breaker_status` will stay `'OFF'` in the
   database until you address this separately.
-- **Schedule time zone.** The ESP32 has no battery-backed RTC, so firmware
-  gets the time from NTP (nothing time-based runs until it has). The app
-  stores schedule times as plain local clock times, so set
-  `kUtcOffsetSeconds` in `config.h` to your timezone (e.g. `8 * 3600` for
-  UTC+8); it defaults to 0, which reads schedules as UTC. Schedules are
-  cached from the last successful fetch (refreshed every
-  `kScheduleRefreshMs`), so they keep firing while offline.
+- **Schedule time zone.** The ESP32 has no battery-backed clock of its own,
+  so at boot the time comes from the DS3231 if one is fitted and holds a
+  valid time, otherwise from NTP (nothing time-based runs until one of them
+  has set it). The app stores schedule times as plain local clock times, so
+  set `kUtcOffsetSeconds` in `config.h` to your timezone (e.g. `8 * 3600` for
+  UTC+8); it defaults to 0, which reads schedules as UTC.
+- **Offline schedules.** The last successfully fetched schedule list
+  (refreshed every `kScheduleRefreshMs`) is saved to flash (NVS, only when
+  it changed) and loaded at boot. With the DS3231 fitted, schedules
+  therefore keep firing through WiFi outages *and* reboots/power cuts during
+  them. Schedule edits made in the app while the device is offline reach it
+  on reconnect.
 - **Offline detection** is server-side, not firmware-side. Firmware only
   ever writes `status = 'online'` (on boot and every heartbeat) — it has no
   way to mark itself offline when it loses power or crashes. A `pg_cron`

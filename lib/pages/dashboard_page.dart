@@ -34,7 +34,7 @@ class DashboardPage extends StatelessWidget {
     }
 
     Future<void> turnOff(ChannelReading reading) async {
-      if (device == null) return;
+      if (device == null || !reading.canTurnOff) return;
       final service = context.read<SupabaseService>();
       try {
         await service.sendOffCommand(

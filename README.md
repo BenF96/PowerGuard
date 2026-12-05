@@ -28,7 +28,8 @@ live voltage, current, power and energy per channel and raises alarms.
 ## Features
 
 - Live per-channel voltage, current, power, energy, frequency and power factor
-- Manual remote OFF with confirmation, plus off history log
+- Manual remote OFF with confirmation, plus an on/off History log
+- Daily and weekly consumption history per channel
 - Automatic overcurrent trip and scheduled OFF times
 - Overcurrent alarms via notifications and a foreground alarm service
 - Channel history, monthly energy totals, and a customizable dashboard

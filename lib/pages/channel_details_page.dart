@@ -7,6 +7,7 @@ import 'package:provider/provider.dart';
 import '../models/channel_history_entry.dart';
 import '../models/channel_monthly_energy.dart';
 import '../models/channel_reading.dart';
+import '../models/daily_energy.dart';
 import '../models/device.dart';
 import '../models/off_log.dart';
 import '../services/device_online_debouncer.dart';
@@ -14,10 +15,15 @@ import '../services/supabase_service.dart';
 import '../theme/app_theme.dart';
 import '../theme/design_tokens.dart';
 import '../widgets/analog_gauge.dart';
+import '../widgets/consumption_history_card.dart';
 import '../widgets/elevated_metric_card.dart';
 import '../widgets/off_confirmation_dialog.dart';
 import '../widgets/sparkline_chart.dart';
 import '../widgets/status_chip.dart';
+import 'history_page.dart' show reasonColor, reasonIcon, reasonLabel;
+
+/// At or above this width the details page splits into two columns.
+const double kDetailsTwoColumnBreakpoint = 1000;
 
 class ChannelDetailsPage extends StatefulWidget {
   const ChannelDetailsPage({
@@ -32,6 +38,14 @@ class ChannelDetailsPage extends StatefulWidget {
 }
 
 class _ChannelDetailsPageState extends State<ChannelDetailsPage> {
+  /// Weekly view shows this many weeks (current one included).
+  static const _weeksShown = 8;
+  static const _daysShown = 7;
+
+  List<DailyEnergy> _dailyEnergy = [];
+  bool _dailyEnergyLoaded = false;
+  bool _dailyEnergyFailed = false;
+  Timer? _energyTimer;
   List<ChannelHistoryEntry> _historyPoints = [];
   List<ChannelMonthlyEnergy> _monthlyHistory = [];
   double? _monthStartEnergy;
@@ -53,6 +67,10 @@ class _ChannelDetailsPageState extends State<ChannelDetailsPage> {
     service.monthStartEnergy(widget.channelNumber).then((value) {
       if (mounted) setState(() => _monthStartEnergy = value);
     });
+    // Today's (and this week's) total keeps growing, so re-query once a
+    // minute -- the RPC is a couple of index seeks per day, so this is cheap.
+    _loadDailyEnergy();
+    _energyTimer = Timer.periodic(const Duration(minutes: 1), (_) => _loadDailyEnergy());
     // Device.isOnline depends on wall-clock time, not just on new readings
     // arriving, so re-check on a timer to zero the meter once the device
     // goes stale -- same as the dashboard's channel grid. DeviceOnlineDebouncer
@@ -68,7 +86,31 @@ class _ChannelDetailsPageState extends State<ChannelDetailsPage> {
     _historySub?.cancel();
     _monthlyHistorySub?.cancel();
     _ticker?.cancel();
+    _energyTimer?.cancel();
     super.dispose();
+  }
+
+  Future<void> _loadDailyEnergy() async {
+    // Enough days to cover _weeksShown whole Monday-start weeks, the current
+    // (partial) one included.
+    final days = (_weeksShown - 1) * 7 + DateTime.now().weekday;
+    try {
+      final result = await context
+          .read<SupabaseService>()
+          .dailyEnergy(widget.channelNumber, days: days);
+      if (!mounted) return;
+      setState(() {
+        _dailyEnergy = result;
+        _dailyEnergyLoaded = true;
+        _dailyEnergyFailed = false;
+      });
+    } catch (_) {
+      if (!mounted) return;
+      setState(() {
+        _dailyEnergyLoaded = true;
+        _dailyEnergyFailed = true;
+      });
+    }
   }
 
   @override
@@ -128,37 +170,77 @@ class _ChannelDetailsPageState extends State<ChannelDetailsPage> {
           ),
         ],
       ),
-      body: SingleChildScrollView(
-        padding: const EdgeInsets.all(DesignTokens.spacingLarge),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
+      body: LayoutBuilder(
+        builder: (context, constraints) {
+          const gap = SizedBox(height: DesignTokens.spacingLarge);
+          final offButton = ElevatedButton.icon(
+            onPressed: !reading.canTurnOff ? null : () => _confirmOff(context, reading),
+            icon: const Icon(Icons.power_settings_new),
+            label: Text(!isOff && !reading.hasLiveData ? 'NO DATA' : 'TURN OFF'),
+            style: ElevatedButton.styleFrom(
+              backgroundColor: AppColors.danger,
+              foregroundColor: Colors.white,
+              padding: const EdgeInsets.symmetric(
+                vertical: DesignTokens.spacingMedium
+              ),
+            ),
+          );
+          final live = [
             _buildHeader(context, reading, isOnline),
-            const SizedBox(height: DesignTokens.spacingLarge),
+            gap,
             _buildMainGauges(context, reading),
-            const SizedBox(height: DesignTokens.spacingLarge),
+            gap,
             _buildTrendSection(context, _historyPoints, monthKwh),
-            const SizedBox(height: DesignTokens.spacingLarge),
-            _buildMonthlyHistory(context, _monthlyHistory),
-            const SizedBox(height: DesignTokens.spacingLarge),
+          ];
+          final history = _buildConsumptionHistory(context, monthKwh);
+          final details = [
             _buildTechnicalSpecs(context, reading),
-            const SizedBox(height: DesignTokens.spacingLarge),
-            _buildOffHistory(context, offLogs),
+            gap,
+            _buildRecentHistory(context, offLogs),
             const SizedBox(height: DesignTokens.spacingXLarge),
-            ElevatedButton.icon(
-              onPressed: isOff ? null : () => _confirmOff(context, reading),
-              icon: const Icon(Icons.power_settings_new),
-              label: const Text('TURN OFF'),
-              style: ElevatedButton.styleFrom(
-                backgroundColor: AppColors.danger,
-                foregroundColor: Colors.white,
-                padding: const EdgeInsets.symmetric(
-                  vertical: DesignTokens.spacingMedium
+            offButton,
+          ];
+
+          // Wide windows (desktop): live readings and controls on the left,
+          // the consumption history beside them instead of far below.
+          if (constraints.maxWidth >= kDetailsTwoColumnBreakpoint) {
+            return SingleChildScrollView(
+              padding: const EdgeInsets.all(DesignTokens.spacingLarge),
+              child: Center(
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 1400),
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Expanded(
+                        flex: 5,
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [...live, gap, ...details],
+                        ),
+                      ),
+                      const SizedBox(width: DesignTokens.spacingLarge),
+                      Expanded(flex: 6, child: history),
+                    ],
+                  ),
+                ),
+              ),
+            );
+          }
+
+          return SingleChildScrollView(
+            padding: const EdgeInsets.all(DesignTokens.spacingLarge),
+            child: Center(
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 760),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [...live, gap, history, gap, ...details],
                 ),
               ),
             ),
-          ],
-        ),
+          );
+        },
       ),
     );
   }
@@ -186,7 +268,7 @@ class _ChannelDetailsPageState extends State<ChannelDetailsPage> {
                 ),
               ),
               Text(
-                'Last updated: ${reading.updatedAt.hour}:${reading.updatedAt.minute}:${reading.updatedAt.second}',
+                'Last updated: ${[reading.updatedAt.hour, reading.updatedAt.minute, reading.updatedAt.second].map((v) => v.toString().padLeft(2, '0')).join(':')}',
                 style: Theme.of(context).textTheme.bodySmall,
               ),
             ],
@@ -282,44 +364,99 @@ class _ChannelDetailsPageState extends State<ChannelDetailsPage> {
     );
   }
 
-  /// Past months' totals, archived server-side once each month completes
-  /// (see the archive-monthly-energy cron job) so they're preserved even
-  /// after channel_history's raw rows for that month get pruned.
-  Widget _buildMonthlyHistory(BuildContext context, List<ChannelMonthlyEnergy> months) {
+  /// Builds the Daily / Weekly / Monthly period lists for
+  /// [ConsumptionHistoryCard]:
+  ///  * Daily: last 7 days, and Weekly: last 8 Monday-start weeks, both from
+  ///    the channel_daily_energy RPC (refreshed by _energyTimer, so today and
+  ///    this week keep growing).
+  ///  * Monthly: this month live ([monthKwh], from channel_history) plus past
+  ///    months archived by the archive-monthly-energy cron job, which survive
+  ///    channel_history's 3-month retention pruning.
+  Widget _buildConsumptionHistory(BuildContext context, double? monthKwh) {
+    final now = DateTime.now();
+    final today = DateTime(now.year, now.month, now.day);
+    final dayFormat = DateFormat('EEE, MMM d');
+    final weekdayFormat = DateFormat('EEE');
+    final rangeFormat = DateFormat('MMM d');
     final monthFormat = DateFormat('MMMM yyyy');
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Text(
-          'Monthly Consumption History',
-          style: Theme.of(context).textTheme.titleMedium,
-        ),
-        const SizedBox(height: 8),
-        if (months.isEmpty)
-          const Padding(
-            padding: EdgeInsets.all(16.0),
-            child: Text(
-              'No monthly totals archived yet -- check back after this '
-              'month ends.',
-            ),
-          )
-        else
-          ...months.map((entry) => Card(
-            margin: const EdgeInsets.symmetric(vertical: 4),
-            child: ListTile(
-              leading: const Icon(Icons.calendar_month, color: AppColors.primary),
-              title: Text(monthFormat.format(entry.month)),
-              trailing: Text(
-                '${entry.consumedKwh.toStringAsFixed(2)} kWh',
-                style: Theme.of(context).textTheme.titleSmall,
-              ),
-            ),
-          )),
-      ],
+    final shortMonthFormat = DateFormat('MMM');
+
+    final daily = _dailyEnergy.take(_daysShown).map((d) {
+      final day = DateTime(d.day.year, d.day.month, d.day.day);
+      final diff = today.difference(day).inDays;
+      return ConsumptionPeriod(
+        label: diff == 0
+            ? 'Today'
+            : diff == 1
+                ? 'Yesterday'
+                : dayFormat.format(day),
+        shortLabel: diff == 0 ? 'Today' : weekdayFormat.format(day),
+        kwh: d.consumedKwh,
+        isCurrent: diff == 0,
+      );
+    }).toList();
+
+    final weekly = WeeklyEnergy.fromDays(_dailyEnergy).take(_weeksShown).map((w) {
+      final end = w.weekStart.add(const Duration(days: 6));
+      final isThisWeek = !today.isBefore(w.weekStart) && !today.isAfter(end);
+      return ConsumptionPeriod(
+        label: isThisWeek
+            ? 'This week'
+            : '${rangeFormat.format(w.weekStart)} – ${rangeFormat.format(end)}',
+        shortLabel: isThisWeek ? 'Now' : rangeFormat.format(w.weekStart),
+        kwh: w.consumedKwh,
+        isCurrent: isThisWeek,
+      );
+    }).toList();
+
+    final monthly = [
+      ConsumptionPeriod(
+        label: 'This month',
+        shortLabel: shortMonthFormat.format(now),
+        kwh: monthKwh,
+        isCurrent: true,
+      ),
+      for (final m in _monthlyHistory)
+        if (!(m.month.year == now.year && m.month.month == now.month))
+          ConsumptionPeriod(
+            label: monthFormat.format(m.month),
+            shortLabel: shortMonthFormat.format(m.month),
+            kwh: m.consumedKwh,
+          ),
+    ];
+
+    return ConsumptionHistoryCard(
+      daily: daily,
+      weekly: weekly,
+      monthly: monthly,
+      dailyLoading: !_dailyEnergyLoaded,
+      dailyFailed: _dailyEnergyFailed,
     );
   }
 
   Widget _buildTechnicalSpecs(BuildContext context, ChannelReading reading) {
+    final metrics = [
+      ElevatedMetricCard(
+        label: 'Active Power',
+        value: '${reading.power.toStringAsFixed(1)} W',
+        color: AppColors.primary,
+      ),
+      ElevatedMetricCard(
+        label: 'Total Energy',
+        value: '${reading.energy.toStringAsFixed(2)} kWh',
+        color: Colors.green,
+      ),
+      ElevatedMetricCard(
+        label: 'Frequency',
+        value: '${reading.frequency.toStringAsFixed(1)} Hz',
+        color: Colors.orange,
+      ),
+      ElevatedMetricCard(
+        label: 'Power Factor',
+        value: reading.powerFactor.toStringAsFixed(2),
+        color: Colors.purple,
+      ),
+    ];
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -328,76 +465,46 @@ class _ChannelDetailsPageState extends State<ChannelDetailsPage> {
           style: Theme.of(context).textTheme.titleMedium,
         ),
         const SizedBox(height: DesignTokens.spacingSmall),
-        Wrap(
-          spacing: DesignTokens.spacingSmall,
-          runSpacing: DesignTokens.spacingSmall,
-          children: [
-            SizedBox(
-              width: (MediaQuery.of(context).size.width - 
-                     (DesignTokens.spacingLarge * 2) - 
-                     DesignTokens.spacingSmall) / 2,
-              child: ElevatedMetricCard(
-                label: 'Active Power',
-                value: '${reading.power.toStringAsFixed(1)} W',
-                color: AppColors.primary,
-              ),
-            ),
-            SizedBox(
-              width: (MediaQuery.of(context).size.width - 
-                     (DesignTokens.spacingLarge * 2) - 
-                     DesignTokens.spacingSmall) / 2,
-              child: ElevatedMetricCard(
-                label: 'Total Energy',
-                value: '${reading.energy.toStringAsFixed(2)} kWh',
-                color: Colors.green,
-              ),
-            ),
-            SizedBox(
-              width: (MediaQuery.of(context).size.width - 
-                     (DesignTokens.spacingLarge * 2) - 
-                     DesignTokens.spacingSmall) / 2,
-              child: ElevatedMetricCard(
-                label: 'Frequency',
-                value: '${reading.frequency.toStringAsFixed(1)} Hz',
-                color: Colors.orange,
-              ),
-            ),
-            SizedBox(
-              width: (MediaQuery.of(context).size.width - 
-                     (DesignTokens.spacingLarge * 2) - 
-                     DesignTokens.spacingSmall) / 2,
-              child: ElevatedMetricCard(
-                label: 'Power Factor',
-                value: reading.powerFactor.toStringAsFixed(2),
-                color: Colors.purple,
-              ),
-            ),
-          ],
+        // Sized from the space this section actually gets (a column of a
+        // desktop window, not the whole screen width).
+        LayoutBuilder(
+          builder: (context, constraints) {
+            const spacing = DesignTokens.spacingSmall;
+            final perRow = constraints.maxWidth >= 640 ? 4 : 2;
+            final width = (constraints.maxWidth - spacing * (perRow - 1)) / perRow;
+            return Wrap(
+              spacing: spacing,
+              runSpacing: spacing,
+              children: [
+                for (final m in metrics) SizedBox(width: width, child: m),
+              ],
+            );
+          },
         ),
       ],
     );
   }
 
-  Widget _buildOffHistory(BuildContext context, List<OffLog> logs) {
+  Widget _buildRecentHistory(BuildContext context, List<OffLog> logs) {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Text(
-          'Recent Off Events',
+          'Recent History',
           style: Theme.of(context).textTheme.titleMedium,
         ),
         const SizedBox(height: 8),
         if (logs.isEmpty)
           const Padding(
             padding: EdgeInsets.all(16.0),
-            child: Text('No off events recorded for this channel.'),
+            child: Text('No on/off events recorded for this channel.'),
           )
         else
           ...logs.take(3).map((log) => Card(
             margin: const EdgeInsets.symmetric(vertical: 4),
             child: ListTile(
-              leading: const Icon(Icons.history, color: AppColors.danger),
-              title: Text(log.reason),
+              leading: Icon(reasonIcon(log.reason), color: reasonColor(context, log.reason)),
+              title: Text(reasonLabel(log.reason)),
               subtitle: Text('${log.timestamp.day}/${log.timestamp.month} - ${log.voltage}V'),
               trailing: Text('${log.current}A'),
             ),
@@ -407,6 +514,7 @@ class _ChannelDetailsPageState extends State<ChannelDetailsPage> {
   }
 
   Future<void> _confirmOff(BuildContext context, ChannelReading reading) async {
+    if (!reading.canTurnOff) return;
     final service = context.read<SupabaseService>();
     final messenger = ScaffoldMessenger.of(context);
 
