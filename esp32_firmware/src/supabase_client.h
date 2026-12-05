@@ -37,6 +37,9 @@ class SupabaseClient {
     // `out` is only modified on success, so a failed fetch can't be mistaken
     // for "no schedules".
     bool fetchSchedules(const char *deviceId, std::vector<ScheduleEntry> &out);
+    // The device row's current_limit_a (set from the app's Settings page).
+    // `out` is only modified on success.
+    bool fetchCurrentLimit(const char *deviceId, float &out);
     bool logOffEvent(const char *deviceId, int channelNumber, const char *reason,
                       const PzemReading &reading, const char *triggeredBy);
 

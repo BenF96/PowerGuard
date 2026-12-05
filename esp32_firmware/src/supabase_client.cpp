@@ -298,6 +298,27 @@ bool SupabaseClient::fetchSchedules(const char *deviceId, std::vector<ScheduleEn
     return true;
 }
 
+bool SupabaseClient::fetchCurrentLimit(const char *deviceId, float &out) {
+    String query = "id=eq." + String(deviceId) + "&select=current_limit_a";
+    bool ok;
+    String body = request("GET", "devices", query, "", nullptr, ok);
+    if (!ok) {
+        return false;
+    }
+    JsonDocument doc;
+    if (deserializeJson(doc, body) != DeserializationError::Ok || !doc.is<JsonArray>() ||
+        doc.size() == 0) {
+        return false;
+    }
+    // PostgREST returns numeric columns as JSON numbers.
+    JsonVariant v = doc[0]["current_limit_a"];
+    if (!v.is<float>()) {
+        return false;
+    }
+    out = v.as<float>();
+    return true;
+}
+
 bool SupabaseClient::logOffEvent(const char *deviceId, int channelNumber, const char *reason,
                                   const PzemReading &reading, const char *triggeredBy) {
     JsonDocument doc;

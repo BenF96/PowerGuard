@@ -17,6 +17,7 @@ import 'pages/login_page.dart';
 import 'pages/root_shell.dart';
 import 'pages/welcome_page.dart';
 import 'services/dashboard_layout_controller.dart';
+import 'services/desktop_window.dart';
 import 'services/foreground_alarm_service.dart';
 import 'services/realtime_alert_service.dart';
 import 'services/supabase_service.dart';
@@ -25,9 +26,10 @@ import 'theme/app_theme.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
-  // The foreground service is Android-only and relies on isolates, which
-  // don't exist on the web.
-  if (!kIsWeb) FlutterForegroundTask.initCommunicationPort();
+  // The foreground service (background overcurrent watch) is mobile-only
+  // and relies on isolates, which don't exist on the web. Desktop runs the
+  // watch in-app instead (DesktopOvercurrentAlarm, owned by RootShell).
+  if (!kIsWeb && !DesktopWindow.isDesktop) FlutterForegroundTask.initCommunicationPort();
 
   await dotenv.load(fileName: '.env');
 

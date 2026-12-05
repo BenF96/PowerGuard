@@ -1,3 +1,6 @@
+/// One row of the on/off History (the `off_logs` table). Despite the name
+/// it also holds 'Turned On' / 'Turned Off' status-change events, logged by
+/// a trigger on `channels`.
 class OffLog {
   final String id;
   final String deviceId;
@@ -20,6 +23,8 @@ class OffLog {
     required this.timestamp,
     this.triggeredBy,
   });
+
+  bool get isOnEvent => reason == 'Turned On';
 
   factory OffLog.fromMap(Map<String, dynamic> map) {
     double asDouble(dynamic value) =>

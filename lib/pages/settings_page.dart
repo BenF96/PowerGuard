@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:intl/intl.dart';
 import 'package:provider/provider.dart';
 
@@ -8,6 +9,7 @@ import '../models/device.dart';
 import '../services/device_online_debouncer.dart';
 import '../services/supabase_service.dart';
 import '../services/theme_controller.dart';
+import '../utils/error_mapper.dart';
 import '../theme/app_theme.dart';
 import '../theme/design_tokens.dart';
 import '../widgets/primary_button.dart';
@@ -155,6 +157,7 @@ class SettingsPage extends StatelessWidget {
               ],
             ),
           ),
+          if (device != null) _CurrentLimitCard(device: device),
           _DeviceStatusCard(device: device, dateFormat: dateFormat),
           StandardCard(
             padding: EdgeInsets.zero,
@@ -274,6 +277,149 @@ class _InfoRow extends StatelessWidget {
         children: [
           Text(label, style: TextStyle(color: Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.6))),
           Text(value),
+        ],
+      ),
+    );
+  }
+}
+
+/// Edits devices.current_limit_a: the current above which the firmware trips
+/// a channel's breaker and the app sounds the overcurrent alarm.
+class _CurrentLimitCard extends StatefulWidget {
+  const _CurrentLimitCard({required this.device});
+
+  final Device device;
+
+  @override
+  State<_CurrentLimitCard> createState() => _CurrentLimitCardState();
+}
+
+class _CurrentLimitCardState extends State<_CurrentLimitCard> {
+  static const _presets = [0.5, 1.0, 2.0, 5.0, 10.0];
+
+  late final TextEditingController _controller =
+      TextEditingController(text: formatAmps(widget.device.currentLimitA));
+  bool _saving = false;
+  String? _error;
+
+  @override
+  void didUpdateWidget(covariant _CurrentLimitCard oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    // Follow changes made elsewhere (another admin, another device of
+    // ours), unless the user is mid-edit.
+    final limit = widget.device.currentLimitA;
+    if (limit != oldWidget.device.currentLimitA && !_dirty(oldWidget.device.currentLimitA)) {
+      _controller.text = formatAmps(limit);
+    }
+  }
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  double? get _parsed => double.tryParse(_controller.text.trim());
+
+  bool _dirty(double saved) => _parsed != saved;
+
+  String? _validate(double? value) {
+    if (value == null) return 'Enter a number';
+    if (value < kMinCurrentLimitA || value > kMaxCurrentLimitA) {
+      return 'Must be between ${formatAmps(kMinCurrentLimitA)} and '
+          '${formatAmps(kMaxCurrentLimitA)} A';
+    }
+    return null;
+  }
+
+  Future<void> _save() async {
+    final value = _parsed;
+    final error = _validate(value);
+    setState(() => _error = error);
+    if (error != null) return;
+    // Two decimals is finer than the PZEM's own current resolution needs.
+    final amps = double.parse(value!.toStringAsFixed(2));
+
+    setState(() => _saving = true);
+    final messenger = ScaffoldMessenger.of(context);
+    try {
+      await context.read<SupabaseService>().updateCurrentLimit(
+            deviceId: widget.device.id,
+            amps: amps,
+          );
+      _controller.text = formatAmps(amps);
+      messenger.showSnackBar(SnackBar(
+        content: Text('Current limit set to ${formatAmps(amps)} A'),
+      ));
+    } catch (e) {
+      messenger.showSnackBar(SnackBar(
+        content: Text('Could not save limit: ${ErrorMapper.map(e)}'),
+      ));
+    } finally {
+      if (mounted) setState(() => _saving = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final saved = widget.device.currentLimitA;
+    final dirty = _dirty(saved);
+
+    return StandardCard(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text('Overcurrent Protection', style: theme.textTheme.titleMedium),
+          const SizedBox(height: DesignTokens.spacingXSmall),
+          Text(
+            'A channel drawing more than this is switched off by the device '
+            'and raises the alarm in the app. Currently ${formatAmps(saved)} A.',
+            style: theme.textTheme.bodySmall?.copyWith(
+              color: theme.colorScheme.onSurface.withValues(alpha: 0.6),
+            ),
+          ),
+          const SizedBox(height: DesignTokens.spacingMedium),
+          TextField(
+            controller: _controller,
+            enabled: !_saving,
+            keyboardType: const TextInputType.numberWithOptions(decimal: true),
+            inputFormatters: [
+              FilteringTextInputFormatter.allow(RegExp(r'^\d*\.?\d{0,2}')),
+            ],
+            decoration: InputDecoration(
+              labelText: 'Current limit',
+              suffixText: 'A',
+              errorText: _error,
+              border: const OutlineInputBorder(),
+            ),
+            onChanged: (_) => setState(() => _error = null),
+            onSubmitted: (_) => _save(),
+          ),
+          const SizedBox(height: DesignTokens.spacingSmall),
+          Wrap(
+            spacing: DesignTokens.spacingSmall,
+            children: [
+              for (final preset in _presets)
+                ChoiceChip(
+                  label: Text('${formatAmps(preset)} A'),
+                  selected: _parsed == preset,
+                  onSelected: _saving
+                      ? null
+                      : (_) => setState(() {
+                            _controller.text = formatAmps(preset);
+                            _error = null;
+                          }),
+                ),
+            ],
+          ),
+          const SizedBox(height: DesignTokens.spacingMedium),
+          PrimaryButton(
+            onPressed: dirty ? _save : null,
+            isLoading: _saving,
+            label: 'Save Limit',
+            icon: Icons.bolt,
+          ),
         ],
       ),
     );

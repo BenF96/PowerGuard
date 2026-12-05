@@ -27,6 +27,14 @@ class ChannelReading {
 
   bool get isOff => breakerStatus == 'OFF';
 
+  /// False when the meter shows nothing live (0 V, 0 A, 0 W) -- e.g. a
+  /// zeroed() reading for an offline device, or a meter that isn't
+  /// reporting. There is nothing measurable to switch off, so the TURN OFF
+  /// button is blocked.
+  bool get hasLiveData => voltage > 0 || current > 0 || power > 0;
+
+  bool get canTurnOff => !isOff && hasLiveData;
+
   /// Used both when the device has dropped offline (the PZEM stops
   /// reporting the moment the ESP32 drops off the network, so a stale
   /// reading is frozen at whatever it last measured -- showing e.g. "230V,

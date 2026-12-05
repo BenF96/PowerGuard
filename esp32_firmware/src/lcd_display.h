@@ -3,7 +3,8 @@
 #include "channel_state.h"
 
 // 20x4 character LCD on an I2C (PCF8574) backpack. Driven only from the
-// display task in main.cpp -- the Wire bus is not shared with anything else.
+// display task in main.cpp. The Wire bus is shared with the DS3231 RTC
+// (rtc_ds3231.h); the Arduino-ESP32 core locks it per transaction.
 namespace lcd_display {
 
 // Initialises the LCD and shows the centered welcome intro.

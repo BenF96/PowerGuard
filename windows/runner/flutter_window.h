@@ -3,6 +3,7 @@
 
 #include <flutter/dart_project.h>
 #include <flutter/flutter_view_controller.h>
+#include <flutter/method_channel.h>
 
 #include <memory>
 
@@ -28,6 +29,13 @@ class FlutterWindow : public Win32Window {
 
   // The Flutter instance hosted by this window.
   std::unique_ptr<flutter::FlutterViewController> flutter_controller_;
+
+  // "powerguard/window": lets Dart flash the taskbar button and bring the
+  // window forward when an overcurrent alarm fires (see
+  // lib/services/desktop_window.dart).
+  std::unique_ptr<flutter::MethodChannel<flutter::EncodableValue>> window_channel_;
+
+  void RegisterWindowChannel();
 };
 
 #endif  // RUNNER_FLUTTER_WINDOW_H_

@@ -8,9 +8,9 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../config.dart';
 import '../models/channel_reading.dart';
+import '../models/device.dart';
 import 'notification_service.dart';
-
-const double kOvercurrentThresholdA = 1.0;
+import 'overcurrent_detector.dart';
 
 /// Entry point for the foreground-service isolate. Must stay top-level (or
 /// static) and annotated `vm:entry-point` -- flutter_foreground_task spawns a
@@ -25,15 +25,16 @@ void overcurrentTaskCallback() {
   FlutterForegroundTask.setTaskHandler(OvercurrentTaskHandler());
 }
 
-/// Watches the live channels table for a current draw above
-/// [kOvercurrentThresholdA] (matching the ESP32 firmware's own
-/// `kCurrentLimitA` cutoff) and raises a system notification + looped alarm
+/// Watches the live channels table for a current draw above the device's
+/// configured limit (devices.current_limit_a -- the same value the firmware
+/// trips at) and raises a system notification + looped alarm
 /// sound. Runs inside the foreground service so the watch survives the app
 /// being backgrounded or swiped away.
 class OvercurrentTaskHandler extends TaskHandler {
   StreamSubscription<List<Map<String, dynamic>>>? _subscription;
+  StreamSubscription<List<Map<String, dynamic>>>? _deviceSubscription;
   final AudioPlayer _player = AudioPlayer();
-  final Set<int> _breachedChannels = {};
+  final _detector = OvercurrentDetector();
   int? _lastTriggeredChannel;
 
   @override
@@ -47,6 +48,15 @@ class OvercurrentTaskHandler extends TaskHandler {
     );
     await NotificationService.instance.init();
 
+    // Single-device app: the first row's limit applies, same as the UI.
+    _deviceSubscription = Supabase.instance.client
+        .from('devices')
+        .stream(primaryKey: ['id'])
+        .listen((rows) {
+      if (rows.isEmpty) return;
+      _detector.thresholdA = Device.fromMap(rows.first).currentLimitA;
+    }, onError: (_) {});
+
     _subscription = Supabase.instance.client
         .from('channels')
         .stream(primaryKey: ['id'])
@@ -56,25 +66,9 @@ class OvercurrentTaskHandler extends TaskHandler {
 
   void _onRows(List<Map<String, dynamic>> rows) {
     final readings = rows.map(ChannelReading.fromMap).toList();
-    final breachedNow = readings
-        .where((r) => r.current > kOvercurrentThresholdA)
-        .map((r) => r.channelNumber)
-        .toSet();
-    // Evaluated eagerly before _breachedChannels is mutated below, since
-    // readings.where(...) is otherwise a lazy Iterable -- see the identical
-    // bug (and fix) in the in-app alarm controller this replaced.
-    final newlyBreached = readings
-        .where(
-          (r) => breachedNow.contains(r.channelNumber) &&
-              !_breachedChannels.contains(r.channelNumber),
-        )
-        .toList();
+    final newlyBreached = _detector.update(readings);
 
-    _breachedChannels
-      ..clear()
-      ..addAll(breachedNow);
-
-    if (breachedNow.isEmpty) {
+    if (!_detector.anyBreached) {
       _player.stop();
       return;
     }
@@ -90,11 +84,13 @@ class OvercurrentTaskHandler extends TaskHandler {
     NotificationService.instance.showOvercurrentAlert(
       channel: reading.channelNumber,
       current: reading.current,
+      limitA: _detector.thresholdA,
     );
     FlutterForegroundTask.sendDataToMain({
       'event': 'overcurrent',
       'channel': reading.channelNumber,
       'current': reading.current,
+      'limit': _detector.thresholdA,
     });
   }
 
@@ -130,6 +126,7 @@ class OvercurrentTaskHandler extends TaskHandler {
   @override
   Future<void> onDestroy(DateTime timestamp) async {
     await _subscription?.cancel();
+    await _deviceSubscription?.cancel();
     await _player.stop();
     await _player.dispose();
   }

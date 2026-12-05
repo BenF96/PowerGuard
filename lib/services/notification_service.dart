@@ -1,5 +1,7 @@
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 
+import '../models/device.dart';
+
 /// Thin wrapper around `flutter_local_notifications` for the one alert this
 /// app needs: a high-priority heads-up notification when a channel exceeds
 /// the overcurrent threshold. Used from both the main isolate and the
@@ -28,12 +30,13 @@ class NotificationService {
   Future<void> showOvercurrentAlert({
     required int channel,
     required double current,
+    required double limitA,
   }) async {
     await init();
     const androidDetails = AndroidNotificationDetails(
       _channelId,
       _channelName,
-      channelDescription: 'Alerts when a channel draws more than 1A.',
+      channelDescription: 'Alerts when a channel draws more than its set current limit.',
       importance: Importance.max,
       priority: Priority.high,
       playSound: true,
@@ -45,7 +48,7 @@ class NotificationService {
       channel,
       'Overcurrent Detected',
       'Computer $channel is drawing ${current.toStringAsFixed(1)} A, '
-          'above the 1 A safety limit.',
+          'above the ${formatAmps(limitA)} A safety limit.',
       const NotificationDetails(android: androidDetails),
     );
   }

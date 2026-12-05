@@ -1,5 +1,7 @@
 #include <Arduino.h>
 #include <MycilaPZEM.h>
+#include <Wire.h>
+#include <esp_sntp.h>
 #include <esp_system.h>
 #include <esp_task_wdt.h>
 #include <time.h>
@@ -8,8 +10,11 @@
 #include "channel_state.h"
 #include "clock_util.h"
 #include "config.h"
+#include "current_limit.h"
 #include "lcd_display.h"
 #include "relay_bank.h"
+#include "rtc_ds3231.h"
+#include "schedule_store.h"
 #include "scheduler.h"
 #include "supabase_client.h"
 #include "wifi_manager.h"
@@ -289,7 +294,7 @@ void runSafetyChecks() {
                     allZero = true;
                 }
 
-                if (state.breakerOn && reading.current > config::kCurrentLimitA) {
+                if (state.breakerOn && reading.current > current_limit::get()) {
                     if (overcurrentStreak[i] < 255) overcurrentStreak[i]++;
                 } else {
                     overcurrentStreak[i] = 0;
@@ -308,7 +313,7 @@ void runSafetyChecks() {
             }
             if (overcurrent) {
                 Serial.printf("[SAFETY] ch %d overcurrent confirmed: %.2f A > %.1f A (%u reads)\n",
-                              channelNumber, reading.current, config::kCurrentLimitA,
+                              channelNumber, reading.current, current_limit::get(),
                               (unsigned)overcurrentStreak[i]);
                 overcurrentStreak[i] = 0;
                 turnOffChannel(channelNumber, "Overcurrent", "system");
@@ -386,6 +391,10 @@ class CloudSync {
         if (!wifi_manager::isConnected()) {
             return;
         }
+        // Started even when the DS3231 already set the clock at boot: NTP
+        // stays the source of truth and keeps the chip corrected.
+        startSntp();
+        saveNtpTimeToRtc();
         if (!clockIsSet()) {
             waitForClock();
             return;
@@ -423,13 +432,22 @@ class CloudSync {
         if (!haveSchedules_ || now - lastScheduleMs_ >= config::kScheduleRefreshMs) {
             std::vector<ScheduleEntry> schedules;
             if (sb.fetchSchedules(config::kDeviceId, schedules)) {
+                // Outside the lock: a flash write can take a while.
+                schedule_store::save(schedules);
+                esp_task_wdt_reset();
                 StateLock lock;
                 scheduler.refresh(std::move(schedules));
                 haveSchedules_ = true;
                 lastScheduleMs_ = now;
             }
-            // On failure keep the previous copy: schedules must keep working
-            // offline.
+            // On failure keep the previous copy (from flash after a reboot):
+            // schedules must keep working offline.
+            esp_task_wdt_reset();
+
+            // Same cadence for the overcurrent limit set in the app; on
+            // failure the last value (from flash after a reboot) stays.
+            float limitA;
+            if (sb.fetchCurrentLimit(config::kDeviceId, limitA)) current_limit::set(limitA);
             esp_task_wdt_reset();
         }
 
@@ -444,7 +462,7 @@ class CloudSync {
     bool registered_ = false;
     bool haveSchedules_ = false;
     bool sntpStarted_ = false;
-    bool clockWasSet_ = false;
+    bool ntpSynced_ = false;
     uint32_t lastSyncMs_ = 0;
     uint32_t lastScheduleMs_ = 0;
     uint32_t lastHeartbeatMs_ = 0;
@@ -453,21 +471,32 @@ class CloudSync {
     // same still-'pending' row from being fetched and executed twice.
     std::vector<String> inFlight_;
 
+    void startSntp() {
+        if (sntpStarted_) return;
+        Serial.println("[NTP] Syncing time...");
+        // SNTP keeps re-syncing hourly on its own after this.
+        configTime(0, 0, "pool.ntp.org", "time.nist.gov");
+        sntpStarted_ = true;
+    }
+
     void waitForClock() {
-        if (!sntpStarted_) {
-            Serial.println("[NTP] Syncing time...");
-            // SNTP keeps re-syncing hourly on its own after this.
-            configTime(0, 0, "pool.ntp.org", "time.nist.gov");
-            sntpStarted_ = true;
-        }
         struct tm timeinfo;
         getLocalTime(&timeinfo, 2000); // blocks up to 2s waiting for SNTP
-        if (clockIsSet() && !clockWasSet_) {
-            clockWasSet_ = true;
-            Serial.printf("[NTP] Success: %04d-%02d-%02d %02d:%02d:%02d UTC\n", timeinfo.tm_year + 1900,
-                          timeinfo.tm_mon + 1, timeinfo.tm_mday, timeinfo.tm_hour, timeinfo.tm_min,
-                          timeinfo.tm_sec);
+    }
+
+    // Each completed SNTP sync (first one, then hourly) is copied into the
+    // DS3231 so the next boot has the right time without WiFi. Reading the
+    // status resets it, so each sync is seen once.
+    void saveNtpTimeToRtc() {
+        if (sntp_get_sync_status() != SNTP_SYNC_STATUS_COMPLETED) return;
+        const time_t now = time(nullptr);
+        if (!ntpSynced_) {
+            ntpSynced_ = true;
+            char when[40];
+            formatLocalTime(now, when, sizeof(when));
+            Serial.printf("[NTP] Success: %s\n", when);
         }
+        rtc_ds3231::write(now);
     }
 
     bool isInFlight(const String &id) const {
@@ -592,6 +621,13 @@ void setup() {
     stateMutex = xSemaphoreCreateMutex();
     cmdQueue = xQueueCreate(8, sizeof(OffRequest));
     eventQueue = xQueueCreate(kMaxPendingEvents, sizeof(OffEvent));
+
+    // Clock and schedules from local storage first, so schedules work from
+    // boot even with no WiFi. The DS3231 shares the LCD's I2C bus.
+    Wire.begin(config::kLcdSdaPin, config::kLcdSclPin);
+    rtc_ds3231::begin();
+    scheduler.refresh(schedule_store::load()); // cloudTask not started yet: no lock needed
+    current_limit::begin();
 
     // Started before the WiFi connect below so the intro shows during it.
     xTaskCreatePinnedToCore(displayTask, "display", 4096, nullptr, 1, nullptr, 1);
