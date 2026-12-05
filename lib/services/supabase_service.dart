@@ -5,6 +5,7 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 import '../models/channel_history_entry.dart';
 import '../models/channel_monthly_energy.dart';
 import '../models/channel_reading.dart';
+import '../models/daily_energy.dart';
 import '../models/device.dart';
 import '../models/off_log.dart';
 import '../models/off_schedule.dart';
@@ -119,6 +120,27 @@ class SupabaseService {
     }
   }
 
+  /// Per-day consumption for the last [days] local days (today included,
+  /// newest first), computed server-side by the `channel_daily_energy` RPC
+  /// from channel_history's first/last `energy` reading of each day. Day
+  /// boundaries follow this device's current UTC offset. Limited to
+  /// channel_history's 3-month retention window.
+  Future<List<DailyEnergy>> dailyEnergy(int channelNumber, {int days = 7}) async {
+    try {
+      final rows = await _client.rpc('channel_daily_energy', params: {
+        'p_channel_number': channelNumber,
+        'p_days': days,
+        'p_utc_offset_minutes': DateTime.now().timeZoneOffset.inMinutes,
+      }) as List<dynamic>;
+      return rows
+          .map((r) => DailyEnergy.fromMap(r as Map<String, dynamic>))
+          .toList();
+    } catch (e, stack) {
+      developer.log('dailyEnergy failed: ${ErrorMapper.map(e)}', error: e, stackTrace: stack);
+      rethrow;
+    }
+  }
+
   /// Past months' consumption, archived by the `archive-monthly-energy` cron
   /// job (see supabase/migrations) once each month completes -- unlike
   /// [channelHistoryStream], this survives channel_history's 3-month
@@ -175,6 +197,22 @@ class SupabaseService {
       });
     } catch (e, stack) {
       developer.log('sendOffCommand failed: ${ErrorMapper.map(e)}', error: e, stackTrace: stack);
+      rethrow;
+    }
+  }
+
+  /// Sets the overcurrent trip threshold. The firmware picks it up on its
+  /// next schedule refresh (kScheduleRefreshMs, 10s).
+  Future<void> updateCurrentLimit({
+    required String deviceId,
+    required double amps,
+  }) async {
+    try {
+      await _client
+          .from('devices')
+          .update({'current_limit_a': amps}).eq('id', deviceId);
+    } catch (e, stack) {
+      developer.log('updateCurrentLimit failed: ${ErrorMapper.map(e)}', error: e, stackTrace: stack);
       rethrow;
     }
   }

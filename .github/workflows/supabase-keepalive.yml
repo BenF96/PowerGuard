@@ -1,0 +1,45 @@
+# Keeps the free-tier Supabase project from being paused for inactivity
+# while the ESP32 is switched off (e.g. over a holiday). One tiny request a
+# day is enough.
+#
+# Needs two repository secrets (Settings -> Secrets and variables -> Actions):
+#   SUPABASE_URL       e.g. https://<project-ref>.supabase.co
+#   SUPABASE_ANON_KEY  the anon / publishable key -- never the service_role key
+#
+# RLS returns an empty list to an anon request; the request itself is what
+# counts as activity.
+#
+# Note: GitHub disables scheduled workflows in a public repo after 60 days
+# without commits (it emails first; re-enable from the Actions tab).
+name: Supabase keep-alive
+
+on:
+  schedule:
+    - cron: '0 3 * * *' # daily, 03:00 UTC
+  workflow_dispatch: # allows a manual run from the Actions tab
+
+permissions: {}
+
+jobs:
+  ping:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Ping Supabase REST API
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
+        run: |
+          if [ -z "$SUPABASE_URL" ] || [ -z "$SUPABASE_ANON_KEY" ]; then
+            echo "::error::Set the SUPABASE_URL and SUPABASE_ANON_KEY repository secrets."
+            exit 1
+          fi
+          status=$(curl -s -o /dev/null -w '%{http_code}' --retry 3 --retry-delay 10 \
+            "$SUPABASE_URL/rest/v1/devices?select=id&limit=1" \
+            -H "apikey: $SUPABASE_ANON_KEY" \
+            -H "Authorization: Bearer $SUPABASE_ANON_KEY")
+          echo "Supabase responded with HTTP $status"
+          if [ "$status" -ge 400 ] || [ "$status" -eq 0 ]; then
+            echo "::error::Keep-alive ping failed (HTTP $status). The project may already be paused -- restore it from the Supabase dashboard."
+            exit 1
+          fi

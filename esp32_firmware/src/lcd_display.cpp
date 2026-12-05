@@ -4,6 +4,7 @@
 #include <Wire.h>
 
 #include "config.h"
+#include "current_limit.h"
 
 namespace lcd_display {
 
@@ -23,7 +24,8 @@ void printCentered(uint8_t row, const char *text) {
 } // namespace
 
 void begin() {
-    // Before lcd.init(): its own Wire.begin() then keeps these pins.
+    // setup() has already begun Wire on these pins (for the RTC); repeated here
+    // so the LCD still works on its own. lcd.init()'s Wire.begin() keeps them.
     Wire.begin(config::kLcdSdaPin, config::kLcdSclPin);
     lcd.init();
     lcd.backlight();
@@ -55,7 +57,7 @@ void showChannels(const ChannelState channelState[5]) {
         } else {
             const float voltage = state.breakerOn ? state.reading.voltage : 0.0f;
             const float current = state.breakerOn ? state.reading.current : 0.0f;
-            const char *status = state.breakerOn && current > config::kCurrentLimitA
+            const char *status = state.breakerOn && current > current_limit::get()
                                      ? "OC"
                                      : state.breakerStatus();
             // "COM1 230V 0.5A ON"

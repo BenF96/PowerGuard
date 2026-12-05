@@ -50,6 +50,9 @@ constexpr int kRelayPins[4] = {32, 33, 25, 26};
 constexpr bool kRelayActiveHigh = false;
 constexpr uint32_t kRelayPulseMs = 1000;
 
+// Overcurrent trip threshold. Set from the app's Settings page now
+// (devices.current_limit_a) and kept in flash; this is only the fallback
+// used until the device has fetched a value once.
 constexpr float kCurrentLimitA = 1.0f;
 
 // 20x4 I2C character LCD (PCF8574 backpack). Most backpacks answer at 0x27;
@@ -70,7 +73,7 @@ constexpr float kResetVoltageThresholdV = 90.0f;
 // Cloud sync cadence (runs on its own task, never delays the safety loop).
 // kLoopIntervalMs: channel upload + history row + off-command poll.
 constexpr uint32_t kLoopIntervalMs = 2000;
-constexpr uint32_t kScheduleRefreshMs = 30 * 1000UL;
+constexpr uint32_t kScheduleRefreshMs = 10 * 1000UL;
 // The server (and app) call the device offline after 35s without a heartbeat,
 // so keep this well under that.
 constexpr uint32_t kHeartbeatMs = 10 * 1000UL;
