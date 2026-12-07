@@ -302,14 +302,23 @@ class _CurrentLimitCardState extends State<_CurrentLimitCard> {
   bool _saving = false;
   String? _error;
 
+  /// The limit currently stored in Supabase as far as this card knows. Set
+  /// straight after a successful save, because the devices stream may echo
+  /// the new value late or not at all -- comparing against the widget's
+  /// stale value would disable Save when the user goes back to it (e.g.
+  /// 3 A -> save 2 A -> type 3 A again).
+  late double _savedLimit = widget.device.currentLimitA;
+
   @override
   void didUpdateWidget(covariant _CurrentLimitCard oldWidget) {
     super.didUpdateWidget(oldWidget);
     // Follow changes made elsewhere (another admin, another device of
     // ours), unless the user is mid-edit.
     final limit = widget.device.currentLimitA;
-    if (limit != oldWidget.device.currentLimitA && !_dirty(oldWidget.device.currentLimitA)) {
-      _controller.text = formatAmps(limit);
+    if (limit != oldWidget.device.currentLimitA) {
+      final wasDirty = _dirty(_savedLimit);
+      _savedLimit = limit;
+      if (!wasDirty) _controller.text = formatAmps(limit);
     }
   }
 
@@ -348,6 +357,7 @@ class _CurrentLimitCardState extends State<_CurrentLimitCard> {
             amps: amps,
           );
       _controller.text = formatAmps(amps);
+      if (mounted) setState(() => _savedLimit = amps);
       messenger.showSnackBar(SnackBar(
         content: Text('Current limit set to ${formatAmps(amps)} A'),
       ));
@@ -363,7 +373,7 @@ class _CurrentLimitCardState extends State<_CurrentLimitCard> {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final saved = widget.device.currentLimitA;
+    final saved = _savedLimit;
     final dirty = _dirty(saved);
 
     return StandardCard(
